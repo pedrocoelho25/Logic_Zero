@@ -1,23 +1,21 @@
 
-
 #include <Wire.h>
 #include <LiquidCrystal_I2C.h>
 
+// ----------------------------------------
+// JOYSTICK
+// ----------------------------------------
 
-
-
-// Joystick
-
-
-int joyX = A0;    
-int joyY = A1;      
-int joyButton = 12;
-
+const int joyX = A0;
+const int joyY = A1;
+const int joyButton = 12;
 
 LiquidCrystal_I2C lcd(0x27, 16, 2);
 
+// ----------------------------------------
+// DISPLAY DE 7 SEGMENTOS
+// ----------------------------------------
 
-// Display de 7 segmentos
 const int SEG_G = 11;
 const int SEG_F = 10;
 const int SEG_A = 5;
@@ -26,54 +24,71 @@ const int SEG_E = 7;
 const int SEG_D = 8;
 const int SEG_C = 9;
 
+// ----------------------------------------
+// BOTOES
+// ----------------------------------------
 
-// Botoes
 const int btX = 4;
 const int btA = 3;
 const int btB = 2;
 
+// ----------------------------------------
+// VARIAVEIS DO JOGO
+// ----------------------------------------
 
-// Variaveis do jogo
 int atual = 5;
 int contFase = 1;
-
+int ultimoNumero = -1;
 
 bool concluida = false;
 bool aguardandoSoltar = false;
+bool jogoFinalizado = false;
 
+// ----------------------------------------
+// CONTROLE DOS BOTOES
+// ----------------------------------------
 
-// Controle dos botoes
 const unsigned long debounce = 30;
 
-
 const int pinos[3] = {btX, btA, btB};
+
 int leituraAnterior[3] = {LOW, LOW, LOW};
 int estadoEstavel[3] = {LOW, LOW, LOW};
-unsigned long ultimaMudanca[3] = {0, 0, 0};
 
+unsigned long ultimaMudanca[3] = {0, 0, 0};
 
 bool cliqueX = false;
 bool cliqueA = false;
 bool cliqueB = false;
 
-
-// bool pra fase 6
-
+// ----------------------------------------
+// CONTROLE DO JOYSTICK
+// ----------------------------------------
 
 bool usouJoystick = false;
 bool usouBotao = false;
-bool joystickCentralizado = true;
-
+bool joystickCentralizado = false;
 
 const int limiteInferior = 300;
 const int limiteSuperior = 700;
 
+const int centroInferior = 400;
+const int centroSuperior = 600;
 
+// Controle de repeticao da fase 4
+
+unsigned long ultimoMovimento = 0;
+const unsigned long intervaloJoystick = 300;
+
+int direcaoAnterior = 0;
+
+// ----------------------------------------
 // DISPLAY DE 7 SEGMENTOS
-
+// ----------------------------------------
 
 void mudarNumero(int a, int b, int c, int d,
                  int e, int f, int g) {
+
   digitalWrite(SEG_A, a);
   digitalWrite(SEG_B, b);
   digitalWrite(SEG_C, c);
@@ -83,8 +98,15 @@ void mudarNumero(int a, int b, int c, int d,
   digitalWrite(SEG_G, g);
 }
 
-
 void Display(int numero) {
+
+  // Atualiza somente quando o numero mudar
+  if (numero == ultimoNumero) {
+    return;
+  }
+
+  ultimoNumero = numero;
+
   switch (numero) {
     case 0: mudarNumero(0,0,0,0,0,0,1); break;
     case 1: mudarNumero(1,0,0,1,1,1,1); break;
@@ -96,54 +118,50 @@ void Display(int numero) {
     case 7: mudarNumero(0,0,0,1,1,1,1); break;
     case 8: mudarNumero(0,0,0,0,0,0,0); break;
     case 9: mudarNumero(0,0,0,0,1,0,0); break;
-    default: mudarNumero(1,1,1,1,1,1,1);
+
+    default:
+      mudarNumero(1,1,1,1,1,1,1);
   }
 }
-
 
 // ----------------------------------------
 // LCD
 // ----------------------------------------
 
-
 void centralizado(String texto, int linha) {
-  int espacos = (16 - texto.length()) / 2;
 
+  int espacos = (16 - texto.length()) / 2;
 
   if (espacos < 0) espacos = 0;
 
-
   lcd.setCursor(0, linha);
   lcd.print("                ");
-
 
   lcd.setCursor(espacos, linha);
   lcd.print(texto);
 }
 
-
 // ----------------------------------------
 // LEITURA DOS BOTOES SEM DELAY
 // ----------------------------------------
 
-
 void lerBotoes() {
+
   bool cliques[3] = {false, false, false};
 
-
   for (int i = 0; i < 3; i++) {
-    int leitura = digitalRead(pinos[i]);
 
+    int leitura = digitalRead(pinos[i]);
 
     if (leitura != leituraAnterior[i]) {
       ultimaMudanca[i] = millis();
     }
 
-
     if (millis() - ultimaMudanca[i] >= debounce) {
-      if (leitura != estadoEstavel[i]) {
-        estadoEstavel[i] = leitura;
 
+      if (leitura != estadoEstavel[i]) {
+
+        estadoEstavel[i] = leitura;
 
         if (leitura == HIGH) {
           cliques[i] = true;
@@ -151,44 +169,127 @@ void lerBotoes() {
       }
     }
 
-
     leituraAnterior[i] = leitura;
   }
-
 
   cliqueX = cliques[0];
   cliqueA = cliques[1];
   cliqueB = cliques[2];
 }
 
+// ----------------------------------------
+// LEITURA DO JOYSTICK
+// ----------------------------------------
+
+// Retornos:
+// 0 = nenhum movimento
+// 1 = esquerda
+// 2 = direita
+// 3 = cima
+// 4 = baixo
+
+int lerJoystick() {
+
+  int eixoX = analogRead(joyX);
+  int eixoY = analogRead(joyY);
+
+  // Verifica se retornou ao centro
+
+  if (eixoX >= centroInferior &&
+      eixoX <= centroSuperior &&
+      eixoY >= centroInferior &&
+      eixoY <= centroSuperior) {
+
+    joystickCentralizado = true;
+    return 0;
+  }
+
+  // Aguarda centralizacao antes de outro movimento
+
+  if (!joystickCentralizado) {
+    return 0;
+  }
+
+  int deslocX = abs(eixoX - 512);
+  int deslocY = abs(eixoY - 512);
+
+  bool movimentoX = eixoX < limiteInferior ||
+                    eixoX > limiteSuperior;
+
+  bool movimentoY = eixoY < limiteInferior ||
+                    eixoY > limiteSuperior;
+
+  // Nenhum eixo atingiu o limite de acionamento
+
+  if (!movimentoX && !movimentoY) {
+    return 0;
+  }
+
+  // Prioriza o eixo de maior deslocamento
+
+  if (movimentoX &&
+      (!movimentoY || deslocX >= deslocY)) {
+
+    joystickCentralizado = false;
+
+    if (eixoX < limiteInferior) {
+      return 1;
+    }
+
+    return 2;
+  }
+
+  if (movimentoY) {
+
+    joystickCentralizado = false;
+
+    if (eixoY < limiteInferior) {
+      return 3;
+    }
+
+    return 4;
+  }
+
+  return 0;
+}
 
 // ----------------------------------------
 // INICIAR FASE
 // ----------------------------------------
 
-
-
-
 void iniciarFase() {
+
   atual = 5;
+  ultimoNumero = -1;
+
   concluida = false;
   aguardandoSoltar = false;
+  jogoFinalizado = false;
 
+  // Reinicia os controles do joystick
 
+  usouJoystick = false;
+  usouBotao = false;
+  joystickCentralizado = false;
 
+  ultimoMovimento = millis();
+  direcaoAnterior = 0;
+
+  cliqueX = false;
+  cliqueA = false;
+  cliqueB = false;
 
   if (contFase == 1) {
+
     lcd.clear();
     centralizado("LOGIC ZERO", 0);
     centralizado("JOGO LOGICO", 1);
     delay(2500);
 
-
     lcd.clear();
     centralizado("OBJETIVO:", 0);
     centralizado("CHEGUE AO ZERO!", 1);
     delay(3000);
-
 
     lcd.clear();
     centralizado("USE OS BOTOES", 0);
@@ -196,21 +297,20 @@ void iniciarFase() {
     delay(3000);
   }
 
-
   else if (contFase == 4) {
+
     lcd.clear();
     centralizado("NOVO DESAFIO!", 0);
     centralizado("USE O JOYSTICK", 1);
     delay(3000);
   }
 
-
   else if (contFase == 6) {
+
     lcd.clear();
     centralizado("DESAFIO FINAL!", 0);
     centralizado("COMBINE COMANDOS", 1);
     delay(3000);
-
 
     lcd.clear();
     centralizado("USE BOTOES", 0);
@@ -218,126 +318,138 @@ void iniciarFase() {
     delay(3000);
   }
 
-
   lcd.clear();
   centralizado("LOGIC ZERO", 0);
   centralizado("FASE " + String(contFase), 1);
 
-
   Display(atual);
 }
-
 
 // ----------------------------------------
 // CONCLUIR FASE
 // ----------------------------------------
 
-
 void concluirFase() {
+
   concluida = true;
   aguardandoSoltar = true;
-
 
   lcd.clear();
   centralizado("FASE CONCLUIDA!", 0);
   centralizado("PARABENS!", 1);
 }
 
+// ----------------------------------------
+// FINALIZAR JOGO
+// ----------------------------------------
+
+void finalizarJogo() {
+
+  jogoFinalizado = true;
+
+  lcd.clear();
+  centralizado("JOGO CONCLUIDO", 0);
+  centralizado("PARABENS!", 1);
+  delay(3000);
+
+  lcd.clear();
+  centralizado("DE SEU FEEDBACK", 0);
+  centralizado("LEIA O QR CODE", 1);
+}
 
 // ----------------------------------------
 // MENU DE CONCLUSAO
 // ----------------------------------------
 
-
 void menuConclusao() {
-  // Espera soltar os botoes antes
-  // de aceitar uma nova escolha.
+
   if (aguardandoSoltar) {
+
     if (estadoEstavel[0] == LOW &&
         estadoEstavel[1] == LOW &&
         estadoEstavel[2] == LOW) {
 
-
       aguardandoSoltar = false;
-
 
       lcd.clear();
       centralizado("A: REINICIAR", 0);
-      centralizado("X: PROX. FASE", 1);
+
+      if (contFase < 6) {
+        centralizado("X: PROX. FASE", 1);
+      }
+      else {
+        centralizado("X: FINALIZAR", 1);
+      }
     }
+
     return;
   }
 
-
   if (cliqueA) {
+
     iniciarFase();
   }
- 
+
   else if (cliqueX) {
-   
+
     if (contFase < 6) {
+
       contFase++;
       iniciarFase();
     }
+
+    else {
+
+      finalizarJogo();
+    }
   }
-  else if (contFase == 6) {
-    lcd.clear();
-    centralizado("JOGO CONCLUIDO",0);
-    centralizado("PARABENS! ",1);
-    delay(3000);
-
-
-    lcd.clear();
-    centralizado("DE SEU FEEDBACK",0);
-    centralizado("LEIA O QR CODE",1);
-     delay(3000);
-  }
-
-
 }
 
-
 // ----------------------------------------
-// FASE 1
+// ATUALIZAR DISPLAY E VERIFICAR FASE
 // ----------------------------------------
 
-
-void fase_1() {
-  if (cliqueX) {
-    atual = 7;
-  }
-
-
-  if (cliqueB) {
-    atual++;
-  }
-
-
-  if (cliqueA) {
-    atual--;
-  }
-
+void verificarFase() {
 
   if (atual > 9) atual = 9;
   if (atual < 0) atual = 0;
 
-
   Display(atual);
-
 
   if (atual == 0) {
     concluirFase();
   }
 }
 
+// ----------------------------------------
+// FASE 1
+// ----------------------------------------
+
+void fase_1() {
+
+  if (cliqueX) {
+    atual = 7;
+  }
+
+  if (cliqueB) {
+    atual++;
+  }
+
+  if (cliqueA) {
+    atual--;
+  }
+
+  verificarFase();
+}
 
 // ----------------------------------------
 // FASE 2
 // ----------------------------------------
 
-
 void fase_2() {
+
   if (cliqueX) {
+
     if (atual > 4) {
       atual--;
     }
@@ -346,8 +458,8 @@ void fase_2() {
     }
   }
 
-
   if (cliqueB) {
+
     if (atual != 7) {
       atual--;
     }
@@ -356,39 +468,28 @@ void fase_2() {
     }
   }
 
-
   if (cliqueA) {
+
     if (atual <= 2) {
       atual++;
     }
   }
 
-
-  if (atual > 9) atual = 9;
-  if (atual < 0) atual = 0;
-
-
-  Display(atual);
-
-
-  if (atual == 0) {
-    concluirFase();
-  }
+  verificarFase();
 }
-
 
 // ----------------------------------------
 // FASE 3
 // ----------------------------------------
 
-
 void fase_3() {
+
   if (cliqueX) {
     atual = 7;
   }
 
-
   if (cliqueB) {
+
     if (atual > 2) {
       atual--;
     }
@@ -397,8 +498,8 @@ void fase_3() {
     }
   }
 
-
   if (cliqueA) {
+
     if (atual <= 2) {
       atual--;
     }
@@ -407,301 +508,232 @@ void fase_3() {
     }
   }
 
+  verificarFase();
+}
 
-  if (atual > 9) atual = 9;
-  if (atual < 0) atual = 0;
+// ----------------------------------------
+// FASE 4 - JOYSTICK SEM DELAY
+// ----------------------------------------
 
+void fase_4() {
 
-  Display(atual);
+  int eixoX = analogRead(joyX);
+  int direcao = 0;
 
+  if (eixoX < limiteInferior) {
+    direcao = -1;
+  }
 
-  if (atual == 0) {
-    concluirFase();
+  else if (eixoX > limiteSuperior) {
+    direcao = 1;
+  }
+
+  // Joystick em repouso
+
+  if (direcao == 0) {
+
+    direcaoAnterior = 0;
+    return;
+  }
+
+  unsigned long agora = millis();
+
+  // Primeiro movimento imediato.
+  // Repeticao a cada 300 ms se mantiver inclinado.
+
+  if (direcao != direcaoAnterior ||
+      agora - ultimoMovimento >= intervaloJoystick) {
+
+    atual += direcao;
+
+    ultimoMovimento = agora;
+    direcaoAnterior = direcao;
+
+    verificarFase();
   }
 }
 
+// ----------------------------------------
+// FASE 5 - JOYSTICK COM QUATRO DIRECOES
+// ----------------------------------------
 
+void fase_5() {
 
+  int movimento = lerJoystick();
 
-
-
-void fase_4(){
-
-
-  if (analogRead(A0) < 300) {
-  atual--;
-  delay(300);
-  }
-
-
-  if (analogRead(A0) > 700) {
-    atual++;
-    delay(300);
-  }
-
-
-
-
-
-
-    if (atual > 9) atual = 9;
-    if (atual < 0) atual = 0;
-
-
-
-
-    Display(atual);
-
-
-
-
-    if (atual == 0) {
-      concluirFase();
-    }
-
-
-
-
-}
-
-
-void fase_5(){
-  int eixoX = analogRead(A0);
-  int eixoY = analogRead(A1);
-  if (joystickCentralizado) {
-
-
-
+  switch (movimento) {
 
     // ESQUERDA
-    if (eixoX < limiteInferior) {
 
-
-
+    case 1:
 
       if (atual % 2 == 0) {
-        atual --;
+        atual--;
       }
       else {
-        atual ++;
+        atual++;
       }
-      delay(300);
 
-
-      joystickCentralizado = false;
-    }
-
-
-
+      break;
 
     // DIREITA
-    else if (eixoX > limiteSuperior) {
 
-
-
+    case 2:
 
       if (atual < 5) {
         atual += 2;
       }
       else {
-        atual --;
+        atual--;
       }
-     
 
-
-      joystickCentralizado = false;
-    }
-
-
-
+      break;
 
     // CIMA
-    else if (eixoY < limiteInferior) {
 
-
-
+    case 3:
 
       if (atual > 3) {
-        atual ++;
+        atual++;
       }
 
-
-
-
-      joystickCentralizado = false;
-    }
-
-
-
+      break;
 
     // BAIXO
-    else if (eixoY > limiteSuperior) {
 
-
-
+    case 4:
 
       if (atual % 2 == 0) {
-        atual ++;
+        atual++;
       }
       else {
-        atual --;
+        atual--;
       }
 
+      break;
 
+    // NENHUM MOVIMENTO
 
-
-      joystickCentralizado = false;
-    }
+    default:
+      return;
   }
 
-
-
-
-  // Aguarda o joystick retornar ao centro
-  if (eixoX >= limiteInferior &&
-      eixoX <= limiteSuperior &&
-      eixoY >= limiteInferior &&
-      eixoY <= limiteSuperior) {
-
-
-
-
-    joystickCentralizado = true;
-  }
-
-
-  // Limites do display
-  if (atual > 9) atual = 9;
-  if (atual < 0) atual = 0;
-
-
-  Display(atual);
-
-
-  if (atual == 0) {
-    concluirFase();
-  }
+  verificarFase();
 }
 
+// ----------------------------------------
+// FASE 6 - BOTOES E JOYSTICK
+// ----------------------------------------
 
+void fase_6() {
 
+  // Botao X reinicia o desafio
 
-void fase_6(){
- 
-  int eixoX = analogRead(joyX);
-  int eixoY = analogRead(joyY);
-
-
-  // Reiniciar desafio
   if (cliqueX) {
+
     atual = 5;
+
     usouJoystick = false;
     usouBotao = false;
     joystickCentralizado = false;
+
     Display(atual);
+
     return;
   }
 
+  int movimento = lerJoystick();
 
-  // Verifica se o joystick voltou ao centro
-  if (eixoX >= 400 && eixoX <= 600 &&
-      eixoY >= 400 && eixoY <= 600) {
-    joystickCentralizado = true;
+  switch (movimento) {
+
+    // ESQUERDA: -2
+
+    case 1:
+
+      atual -= 2;
+      usouJoystick = true;
+
+      break;
+
+    // DIREITA: +2
+
+    case 2:
+
+      atual += 2;
+      usouJoystick = true;
+
+      break;
+
+    // CIMA: -3
+
+    case 3:
+
+      atual -= 3;
+      usouJoystick = true;
+
+      break;
+
+    // BAIXO: +3
+
+    case 4:
+
+      atual += 3;
+      usouJoystick = true;
+
+      break;
   }
 
+  // Botao A
 
-  // Permite apenas um movimento por vez
-  if (joystickCentralizado) {
-
-
-    // Prioridade para o eixo de maior deslocamento
-    int deslocX = abs(eixoX - 512);
-    int deslocY = abs(eixoY - 512);
-
-
-    if (deslocX >= deslocY) {
-
-
-      if (eixoX < 300) {
-        atual -= 2;
-        usouJoystick = true;
-        joystickCentralizado = false;
-      }
-      else if (eixoX > 700) {
-        atual += 2;
-        usouJoystick = true;
-        joystickCentralizado = false;
-      }
-
-
-    } else {
-
-
-      if (eixoY < 300) {
-        atual -= 3;
-        usouJoystick = true;
-        joystickCentralizado = false;
-      }
-      else if (eixoY > 700) {
-        atual += 3;
-        usouJoystick = true;
-        joystickCentralizado = false;
-      }
-    }
-  }
-
-
-  // Botao A: diminui 1
   if (cliqueA) {
-    if (atual > 1){
+
+    if (atual > 1) {
+
       atual--;
       usouBotao = true;
     }
-    else if (atual == 1){
+
+    else if (atual == 1) {
+
       atual = 6;
+      usouBotao = true;
     }
-
-
   }
 
+  // Botao B
 
-  // Botao B: aumenta 1
   if (cliqueB) {
+
     atual++;
     usouBotao = true;
   }
 
+  // Limites da fase 6
 
-  // Mantem numero entre 0 e 9
   if (atual > 9) atual = 9;
   if (atual < 0) atual = 7;
 
-
   Display(atual);
 
+  // Exige a utilizacao dos dois controles
 
-  // Conclusao exige joystick e botoes
   if (atual == 0 &&
       usouJoystick &&
       usouBotao) {
+
     concluirFase();
   }
 }
+
 // ----------------------------------------
 // SETUP
 // ----------------------------------------
 
-
 void setup() {
 
-
-  Serial.begin(9600);
   pinMode(joyX, INPUT);
   pinMode(joyY, INPUT);
   pinMode(joyButton, INPUT_PULLUP);
-
-
-
 
   pinMode(SEG_A, OUTPUT);
   pinMode(SEG_B, OUTPUT);
@@ -711,73 +743,70 @@ void setup() {
   pinMode(SEG_F, OUTPUT);
   pinMode(SEG_G, OUTPUT);
 
-
   pinMode(btX, INPUT);
   pinMode(btA, INPUT);
   pinMode(btB, INPUT);
 
-
   lcd.init();
   lcd.backlight();
 
-
   iniciarFase();
 }
-
 
 // ----------------------------------------
 // LOOP PRINCIPAL
 // ----------------------------------------
 
-
 void loop() {
-  lerBotoes();
-  Serial.println(analogRead(joyX));
-  Serial.println(analogRead(joyY));
- 
 
+  lerBotoes();
+
+  // Mantem a mensagem final no LCD.
+  // Botao X permite comecar um novo jogo.
+
+  if (jogoFinalizado) {
+
+    if (cliqueX) {
+
+      contFase = 1;
+      iniciarFase();
+    }
+
+    return;
+  }
 
   if (concluida) {
+
     menuConclusao();
     return;
   }
 
-
   switch (contFase) {
-
 
     case 1:
       fase_1();
       break;
 
-
     case 2:
       fase_2();
       break;
-
 
     case 3:
       fase_3();
       break;
 
-
     case 4:
       fase_4();
       break;
-
 
     case 5:
       fase_5();
       break;
 
-
     case 6:
       fase_6();
       break;
-
-
   }
 }
-
 
 
